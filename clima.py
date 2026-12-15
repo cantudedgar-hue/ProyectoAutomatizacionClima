@@ -1,6 +1,11 @@
 import os, sys, requests
 from datetime import datetime
 from zoneinfo import ZoneInfo
+import json
+from pathlib import Path
+
+STATE = Path("alerts_state.json")
+
 
 LAT, LON = 25.67, -100.31  # Monterrey, cámbialo si quieres
 TZ = "America/Monterrey"
@@ -20,7 +25,16 @@ def send(msg):
         print(msg)  # modo prueba: sin token solo imprime
         return
     requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                  data={"chat_id": CHAT_ID, "text": msg}, timeout=20)
+                  data={"chat_id": CHAT_ID, "text": msg}, timeout=20).raise_for_status()
+
+def load_state():
+    try:
+        return set(json.loads(STATE.read_text()))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return set()
+
+def save_state(keys):
+    STATE.write_text(json.dumps(sorted(keys)))
 
 def now_index(h):
     stamp = datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%dT%H:00")
@@ -47,20 +61,30 @@ def daily(h):
         f"Lluvia máx: {max(h['precipitation_probability'][day])}%\n"
         f"UV máx: {max(h['uv_index'][day]):.0f}" + (f"\n{extra}" if extra else ""))
 
+
 def check(h):
     i = now_index(h)
     nxt = slice(i, i + 7)
     temps = h["temperature_2m"][nxt]
     app = h["apparent_temperature"][nxt]
-    alerts = []
+    alerts = {}
     if temps[0] - temps[-1] >= 10:
-        alerts.append(f"🌡️ Bajón fuerte: {temps[0]:.0f}° → {temps[-1]:.0f}° en 6 h")
-    if max(app) >= 40: alerts.append(f"🥵 Calor: sensación de {max(app):.0f}°")
-    if min(app) <= 8:  alerts.append(f"🥶 Frío: sensación de {min(app):.0f}°")
-    if max(h["precipitation_probability"][nxt]) >= 60: alerts.append("🌧️ Alta probabilidad de lluvia")
-    if max(h["wind_gusts_10m"][nxt]) >= 50: alerts.append("💨 Rachas fuertes de viento")
-    if alerts:
-        send("⚠️ Alerta de clima\n" + "\n".join(alerts))
+        alerts["bajon"] = f"🌡️ Bajón fuerte: {temps[0]:.0f}° → {temps[-1]:.0f}° en 6 h"
+    if max(app) >= 40:
+        alerts["calor"] = f"🥵 Calor: sensación de {max(app):.0f}°"
+    if min(app) <= 8:
+        alerts["frio"] = f"🥶 Frío: sensación de {min(app):.0f}°"
+    if max(h["precipitation_probability"][nxt]) >= 60:
+        alerts["lluvia"] = "🌧️ Alta probabilidad de lluvia"
+    if max(h["wind_gusts_10m"][nxt]) >= 50:
+        alerts["viento"] = "💨 Rachas fuertes de viento"
+
+    prev = load_state()
+    new = {k: v for k, v in alerts.items() if k not in prev}
+    if new:
+        send("⚠️ Alerta de clima\n" + "\n".join(new.values()))
+    save_state(set(alerts))  # al final: si send falla, no se guarda
+
 
 if __name__ == "__main__":
     h = get_forecast()
