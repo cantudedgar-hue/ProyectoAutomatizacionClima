@@ -1,0 +1,67 @@
+import os, sys, requests
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+LAT, LON = 25.67, -100.31  # Monterrey, cámbialo si quieres
+TZ = "America/Monterrey"
+TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
+CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+
+def get_forecast():
+    r = requests.get("https://api.open-meteo.com/v1/forecast", params={
+        "latitude": LAT, "longitude": LON, "timezone": TZ, "forecast_days": 2, "past_days": 1,
+        "hourly": "temperature_2m,apparent_temperature,precipitation_probability,wind_gusts_10m,uv_index",
+    }, timeout=20)
+    r.raise_for_status()
+    return r.json()["hourly"]
+
+def send(msg):
+    if not TOKEN:
+        print(msg)  # modo prueba: sin token solo imprime
+        return
+    requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                  data={"chat_id": CHAT_ID, "text": msg}, timeout=20)
+
+def now_index(h):
+    stamp = datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%dT%H:00")
+    return h["time"].index(stamp)
+
+def day_shift(h):
+    i = now_index(h)
+    start = i - datetime.now(ZoneInfo(TZ)).hour  # 00:00 de hoy
+    avg = lambda a, b: sum(h["temperature_2m"][a:b]) / 24
+    hoy, ayer, manana = avg(start, start + 24), avg(start - 24, start), avg(start + 24, start + 48)
+    notes = []
+    if abs(hoy - ayer) >= 6:
+        notes.append(f"🌡️ Hoy {'más frío' if hoy < ayer else 'más caliente'} que ayer ({hoy - ayer:+.0f}° de promedio)")
+    if abs(manana - hoy) >= 6:
+        notes.append(f"👀 Mañana {'más frío' if manana < hoy else 'más caliente'} que hoy ({manana - hoy:+.0f}°)")
+    return notes
+
+def daily(h):
+    i = now_index(h)
+    day = slice(i, i + 16)  # del momento actual a la noche
+    t = h["apparent_temperature"][day]
+    extra = "\n".join(day_shift(h))
+    send(f"☀️ Clima de hoy\nSensación: {min(t):.0f}° a {max(t):.0f}°\n"
+        f"Lluvia máx: {max(h['precipitation_probability'][day])}%\n"
+        f"UV máx: {max(h['uv_index'][day]):.0f}" + (f"\n{extra}" if extra else ""))
+
+def check(h):
+    i = now_index(h)
+    nxt = slice(i, i + 7)
+    temps = h["temperature_2m"][nxt]
+    app = h["apparent_temperature"][nxt]
+    alerts = []
+    if temps[0] - temps[-1] >= 10:
+        alerts.append(f"🌡️ Bajón fuerte: {temps[0]:.0f}° → {temps[-1]:.0f}° en 6 h")
+    if max(app) >= 40: alerts.append(f"🥵 Calor: sensación de {max(app):.0f}°")
+    if min(app) <= 8:  alerts.append(f"🥶 Frío: sensación de {min(app):.0f}°")
+    if max(h["precipitation_probability"][nxt]) >= 60: alerts.append("🌧️ Alta probabilidad de lluvia")
+    if max(h["wind_gusts_10m"][nxt]) >= 50: alerts.append("💨 Rachas fuertes de viento")
+    if alerts:
+        send("⚠️ Alerta de clima\n" + "\n".join(alerts))
+
+if __name__ == "__main__":
+    h = get_forecast()
+    daily(h) if sys.argv[1] == "daily" else check(h)
