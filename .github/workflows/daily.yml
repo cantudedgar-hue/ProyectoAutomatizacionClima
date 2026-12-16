@@ -1,7 +1,5 @@
 ﻿name: Resumen diario
 on:
-  schedule:
-    - cron: "23 13 * * *"   # ~7:23 am Monterrey (UTC-6)  workflow_dispatch:        # permite correrlo a mano para probar
 jobs:
   daily:
     runs-on: ubuntu-latest

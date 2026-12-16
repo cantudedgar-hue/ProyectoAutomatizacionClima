@@ -30,12 +30,17 @@ def send(msg):
 
 def load_state():
     try:
-        return set(json.loads(STATE.read_text()))
+        data = json.loads(STATE.read_text())
     except (FileNotFoundError, json.JSONDecodeError):
-        return set()
+        data = {}
+    if isinstance(data, list):  # formato viejo: solo alertas
+        data = {"alerts": data}
+    data.setdefault("alerts", [])
+    data.setdefault("last_daily", "")
+    return data
 
-def save_state(keys):
-    STATE.write_text(json.dumps(sorted(keys)))
+def save_state(state):
+    STATE.write_text(json.dumps(state, indent=1, sort_keys=True))
 
 def now_index(h):
     stamp = datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%dT%H:00")
@@ -80,11 +85,19 @@ def check(h):
     if max(h["wind_gusts_10m"][nxt]) >= 50:
         alerts["viento"] = "💨 Rachas fuertes de viento"
 
-    prev = load_state()
-    new = {k: v for k, v in alerts.items() if k not in prev}
+    state = load_state()
+    new = {k: v for k, v in alerts.items() if k not in set(state["alerts"])}
     if new:
         send("⚠️ Alerta de clima\n" + "\n".join(new.values()))
-    save_state(set(alerts))  # al final: si send falla, no se guarda
+    state["alerts"] = sorted(alerts)
+    save_state(state)  # después de send: si falla el envío, no se guarda
+
+    now = datetime.now(ZoneInfo(TZ))
+    hoy = now.strftime("%Y-%m-%d")
+    if 7 <= now.hour < 20 and state["last_daily"] != hoy:
+        daily(h)
+        state["last_daily"] = hoy
+        save_state(state)
 
 
 if __name__ == "__main__":
