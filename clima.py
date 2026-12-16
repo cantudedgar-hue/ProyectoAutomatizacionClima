@@ -11,6 +11,7 @@ LAT, LON = 25.67, -100.31  # Monterrey, cámbialo si quieres
 TZ = "America/Monterrey"
 TOKEN = os.environ.get("TELEGRAM_TOKEN", "")
 CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
+FRIO_MAX = float(os.environ.get("FRIO_MAX") or 8)  # umbral de frío (sensación, °C)
 
 def get_forecast():
     r = requests.get("https://api.open-meteo.com/v1/forecast", params={
@@ -72,7 +73,7 @@ def check(h):
         alerts["bajon"] = f"🌡️ Bajón fuerte: {temps[0]:.0f}° → {temps[-1]:.0f}° en 6 h"
     if max(app) >= 40:
         alerts["calor"] = f"🥵 Calor: sensación de {max(app):.0f}°"
-    if min(app) <= 8:
+    if min(app) <= FRIO_MAX:
         alerts["frio"] = f"🥶 Frío: sensación de {min(app):.0f}°"
     if max(h["precipitation_probability"][nxt]) >= 60:
         alerts["lluvia"] = "🌧️ Alta probabilidad de lluvia"
